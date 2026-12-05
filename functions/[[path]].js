@@ -79,6 +79,24 @@ const APPLE_APP_SITE_ASSOCIATION = {
   },
 };
 
+// Lets Android open the app straight from a short link (app 7.3.6+ claims
+// links.gratefulness.me with pathPattern "/..*" in its manifest, so the
+// manifest limits it to short codes). Same package and signing key as
+// www.gratefulness.me/.well-known/assetlinks.json. Older app versions don't
+// claim this host, so they keep opening short links in the browser.
+const ANDROID_ASSET_LINKS = [
+  {
+    relation: ["delegate_permission/common.handle_all_urls"],
+    target: {
+      namespace: "android_app",
+      package_name: "com.northstar.gratitude",
+      sha256_cert_fingerprints: [
+        "71:68:CD:BF:FF:B8:CD:8C:81:BA:92:FE:E1:83:61:2A:60:96:3C:44:8C:08:9B:0C:86:73:B6:8D:93:5A:E2:DD",
+      ],
+    },
+  },
+];
+
 export async function onRequest(context) {
   const { request, next, env } = context;
   const url = new URL(request.url);
@@ -88,6 +106,15 @@ export async function onRequest(context) {
     url.pathname === "/apple-app-site-association"
   ) {
     return new Response(JSON.stringify(APPLE_APP_SITE_ASSOCIATION), {
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "public, max-age=3600",
+      },
+    });
+  }
+
+  if (url.pathname === "/.well-known/assetlinks.json") {
+    return new Response(JSON.stringify(ANDROID_ASSET_LINKS), {
       headers: {
         "content-type": "application/json",
         "cache-control": "public, max-age=3600",
