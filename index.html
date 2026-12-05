@@ -181,6 +181,10 @@
     const ANDROID_PACKAGE = "com.northstar.gratitude";
     const IOS_APP_ID = "1372575227";
     const FALLBACK_WEB = "https://www.gratefulness.me/";
+    // App Store Connect counts a campaign only with the provider id (pt) and a campaign token (ct).
+    const APP_STORE_PROVIDER = "119056784";
+    // Custom product pages by app screen; anything else gets the default page.
+    const PRODUCT_PAGES = { VisionBoard: "3c3a0ec1-3e9d-4a01-83c0-16a43aa0359c" };
     const BASE_PATH = '/gratitude-dynamic-link-handler/';
     // Where a shared link lands on the web, by the app screen it points to.
     const WEB_PAGES = {
@@ -220,12 +224,33 @@
       Object.keys(utm).forEach((key) => page.searchParams.set(key, utm[key]));
       return page.toString();
     }
+    // Store installs from a shared link count under the share channel: App Store
+    // campaign ct=share-<code>, Play referrer utm_source=share. The app's long URLs carry
+    // utm_source=app (its generic tag); any other utm_source a link was made with is kept.
+    function shareUtm(finalUrl, code) {
+      const utm = extractUtmParams(finalUrl || "");
+      if (!utm.utm_source || utm.utm_source === "app") utm.utm_source = "share";
+      if (!utm.utm_medium) utm.utm_medium = "share";
+      if (!utm.utm_campaign) utm.utm_campaign = code;
+      const screen = screenOf(finalUrl || "");
+      if (screen) utm.utm_content = screen.toLowerCase();
+      return utm;
+    }
+    function appStoreUrl(finalUrl, code) {
+      const url = new URL(`https://apps.apple.com/app/apple-store/id${IOS_APP_ID}`);
+      url.searchParams.set("pt", APP_STORE_PROVIDER);
+      url.searchParams.set("ct", `share-${code.replace(/[^A-Za-z0-9-]/g, "")}`.slice(0, 40));
+      const page = PRODUCT_PAGES[screenOf(finalUrl || "")];
+      if (page) url.searchParams.set("ppid", page);
+      return url.toString();
+    }
     function buildPlayStoreUrlWithReferrer(packageName, utmParams) {
       const base = `https://play.google.com/store/apps/details?id=${packageName}`;
       const pairs = [];
       if (utmParams.utm_source) pairs.push(`utm_source=${utmParams.utm_source}`);
       if (utmParams.utm_medium) pairs.push(`utm_medium=${utmParams.utm_medium}`);
       if (utmParams.utm_campaign) pairs.push(`utm_campaign=${utmParams.utm_campaign}`);
+      if (utmParams.utm_content) pairs.push(`utm_content=${utmParams.utm_content}`);
       if (pairs.length === 0) return base;
       const referrerPayload = pairs.join("&");
       const encoded = encodeURIComponent(referrerPayload);
@@ -281,19 +306,19 @@
         const device = platform();
         if (device === "android") {
           status.textContent = 'Opening app...';
-          const utmParams = extractUtmParams(finalUrl);
+          const utmParams = shareUtm(finalUrl, code);
           const playUrl = buildPlayStoreUrlWithReferrer(ANDROID_PACKAGE, utmParams);
           // ✅ Use browser_fallback_url so Android handles the fallback in one flow
           window.location = buildAndroidIntentUrl(finalUrl, playUrl);
           // Optional: reveal a manual button quickly in case intent is blocked
-          setTimeout(() => showManual(finalUrl), 1200);
+          setTimeout(() => showManual(finalUrl, code), 1200);
         } else if (device === "ios") {
           // With the app installed, iOS opens it before this page loads (the
           // association file is served by the Pages Function). Reaching this
           // page usually means no app, or an in-app browser that skips
           // universal links. A scripted redirect can't open the app either,
           // so let the person choose with a tap.
-          showManual(finalUrl);
+          showManual(finalUrl, code);
         } else {
           // Desktop: the web version of what was shared.
           window.location = webUrlFor(finalUrl);
@@ -302,7 +327,7 @@
         console.error('Redirect error:', err);
         status.textContent = 'Something went wrong';
         spinner.style.display = 'none';
-        showManual(finalUrl);
+        showManual(finalUrl, code);
       }
     }
     function addLink(container, href, text, className) {
@@ -312,7 +337,7 @@
       a.className = className;
       container.appendChild(a);
     }
-    function showManual(finalUrl) {
+    function showManual(finalUrl, code) {
       const manual = document.getElementById('manual');
       const container = document.getElementById('manual-link-container');
       const spinner = document.getElementById('loading-spinner');
@@ -322,13 +347,13 @@
       const device = platform();
       if (device === "android") {
         status.textContent = "If the app doesn't open automatically:";
-        const utmParams = extractUtmParams(finalUrl || "");
+        const utmParams = shareUtm(finalUrl, code);
         addLink(container, buildPlayStoreUrlWithReferrer(ANDROID_PACKAGE, utmParams),
           'Get it on Google Play', 'btn');
       } else if (device === "ios") {
         document.getElementById('heading').textContent = 'Gratitude';
         status.textContent = 'Gratitude journal, affirmations and vision boards in one app.';
-        addLink(container, `https://apps.apple.com/app/id${IOS_APP_ID}`,
+        addLink(container, appStoreUrl(finalUrl, code),
           'Download on the App Store', 'btn');
         if (finalUrl) {
           // A tap on a link to another domain does trigger universal links.
